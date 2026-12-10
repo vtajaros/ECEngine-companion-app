@@ -24,10 +24,11 @@ import {
 } from '../services/image-import.service'
 import { importDatabaseFile, UserCancelledError as DbUserCancelledError } from '../services/import.service'
 import { openDatabase } from '../services/db.service'
+import { progressService } from '../services/progress.service'
 import { ConfirmModal } from '../components/ConfirmModal'
 import { checkMissingImages, MissingImagesReport } from '../services/image-check.service'
 import { GROQ_API_KEY_PREF } from '../config/app-config'
-import { App as CapacitorApp } from '@capacitor/app'
+import { useBackButton } from '../hooks/useBackButton'
 
 interface GroqUsageSnapshot {
   limitRequests: string | null
@@ -108,6 +109,16 @@ export function Settings({ onClose, onDatabaseImported }: SettingsProps) {
   }, [])
 
   const [usage, setUsage] = useState<GroqUsageSnapshot | null>(null)
+  const [localProgress, setLocalProgress] = useState<{ trackedCards: number; totalAttempts: number }>({
+    trackedCards: 0,
+    totalAttempts: 0,
+  })
+  const [showResetProgressConfirm, setShowResetProgressConfirm] = useState(false)
+  const [showClearImagesConfirm, setShowClearImagesConfirm] = useState(false)
+
+  useEffect(() => {
+    progressService.getLocalProgressStats().then(setLocalProgress).catch(() => {})
+  }, [])
 
   useEffect(() => {
     Preferences.get({ key: 'groqUsageSnapshot' }).then(({ value }) => {
@@ -124,14 +135,17 @@ export function Settings({ onClose, onDatabaseImported }: SettingsProps) {
     })
   }, [])
 
-  useEffect(() => {
-    const listenerPromise = CapacitorApp.addListener('backButton', () => {
-      onClose()
-    })
-    return () => {
-      listenerPromise.then((handle) => handle.remove()).catch(() => {})
+  useBackButton(() => {
+    if (showResetProgressConfirm) {
+      setShowResetProgressConfirm(false)
+      return
     }
-  }, [onClose])
+    if (showReimportConfirm) {
+      setShowReimportConfirm(false)
+      return
+    }
+    onClose()
+  }, true, 20)
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -204,11 +218,12 @@ export function Settings({ onClose, onDatabaseImported }: SettingsProps) {
     }
   }
 
-  const handleClearImages = async () => {
-    if (!window.confirm('Are you sure you want to delete all imported images?')) {
-      return
-    }
+  const handleClearImages = () => {
+    setShowClearImagesConfirm(true)
+  }
 
+  const confirmClearImages = async () => {
+    setShowClearImagesConfirm(false)
     setIsImportingImages(true)
     setImageReport(null)
     try {
@@ -229,7 +244,7 @@ export function Settings({ onClose, onDatabaseImported }: SettingsProps) {
     setReimportReport(null)
     try {
       const resolvedPath = await importDatabaseFile()
-      await openDatabase(resolvedPath)
+      await openDatabase(resolvedPath, true)
       onDatabaseImported()
       await refreshImageCount()
 
@@ -412,7 +427,7 @@ export function Settings({ onClose, onDatabaseImported }: SettingsProps) {
                               Math.max(
                                 0,
                                 ((Number(usage.limitRequests) - Number(usage.remainingRequests)) /
-                                  Number(usage.limitRequests)) *
+                                  Math.max(1, Number(usage.limitRequests))) *
                                   100
                               )
                             )}%`,
@@ -644,8 +659,63 @@ export function Settings({ onClose, onDatabaseImported }: SettingsProps) {
             </div>
           </div>
 
+          {/* Local Mobile Study Progress Card */}
+          <div className="rounded-2xl border border-neutral-800 bg-neutral-900/60 p-5 sm:p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-neutral-100 uppercase tracking-wider">
+                  Mobile Study Progress
+                </h2>
+                <p className="text-xs text-neutral-400 mt-1">
+                  Stored locally alongside your read-only database. Survives database re-imports and feeds weighted question sampling.
+                </p>
+              </div>
+              <span className="text-[11px] font-mono text-[#00ff41] bg-[#00ff41]/10 border border-[#00ff41]/25 px-2.5 py-1 rounded-lg shrink-0">
+                {localProgress.trackedCards} cards · {localProgress.totalAttempts} answers
+              </span>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                disabled={localProgress.totalAttempts === 0}
+                onClick={() => setShowResetProgressConfirm(true)}
+                className="inline-flex items-center justify-center gap-2 rounded-xl py-2 px-4 text-xs font-bold uppercase tracking-wider border border-red-500/30 bg-red-500/10 text-red-400 hover:bg-red-500/20 disabled:opacity-40 disabled:cursor-not-allowed transition-all active:scale-95"
+              >
+                <Trash2 size={14} />
+                <span>Reset Mobile Progress</span>
+              </button>
+            </div>
+          </div>
+
         </div>
       </main>
+
+      <ConfirmModal
+        isOpen={showResetProgressConfirm}
+        variant="danger"
+        title="Reset Mobile Progress?"
+        message="This clears locally recorded mobile study attempts. Your imported desktop database will remain untouched."
+        confirmLabel="Reset"
+        cancelLabel="Cancel"
+        onConfirm={async () => {
+          setShowResetProgressConfirm(false)
+          await progressService.clearLocalProgress()
+          setLocalProgress({ trackedCards: 0, totalAttempts: 0 })
+        }}
+        onCancel={() => setShowResetProgressConfirm(false)}
+      />
+
+      <ConfirmModal
+        isOpen={showClearImagesConfirm}
+        variant="danger"
+        title="Delete Imported Images?"
+        message="This will remove all locally extracted diagram images. You can re-import ece-images.zip anytime."
+        confirmLabel="Delete"
+        cancelLabel="Cancel"
+        onConfirm={confirmClearImages}
+        onCancel={() => setShowClearImagesConfirm(false)}
+      />
 
       <ConfirmModal
         isOpen={showReimportConfirm}

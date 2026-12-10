@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react'
+import React, { useState, useMemo } from 'react'
 import {
   Trophy,
   Flame,
@@ -16,7 +16,7 @@ import {
   Timer,
   Folder,
 } from 'lucide-react'
-import { App as CapacitorApp } from '@capacitor/app'
+import { useBackButton } from '../../hooks/useBackButton'
 import { Card, MCQData, Subject } from '../../types'
 import { renderMath } from '../../lib/latex'
 import { getTosTopicById } from '../../lib/tosClassification'
@@ -96,14 +96,7 @@ export const GauntletSummaryModal: React.FC<GauntletSummaryModalProps> = ({
   const [activeSubjectTab, setActiveSubjectTab] = useState<Subject | null>(null)
 
   // Intercept hardware/gesture back button on Android to exit summary
-  useEffect(() => {
-    const listenerPromise = CapacitorApp.addListener('backButton', () => {
-      onExit()
-    })
-    return () => {
-      listenerPromise.then((handle) => handle.remove()).catch(() => {})
-    }
-  }, [onExit])
+  useBackButton(onExit, true, 30)
 
   const toggleItem = (seq: number) => {
     setExpandedSeqs((prev) => ({

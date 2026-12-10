@@ -11,7 +11,22 @@ import { AutoFitText } from './AutoFitText'
  * AutoFitText scales the text/KaTeX down dynamically if the rendered content exceeds card width.
  */
 function getCardDynamicFontSize(text: string): string {
-  const len = text?.length ?? 0
+  if (!text) return 'text-base landscape:text-sm'
+  const isMath =
+    text.includes('$$') ||
+    text.includes('\\frac') ||
+    text.includes('\\sqrt') ||
+    text.includes('\\text') ||
+    text.includes('\\sum')
+  const len = text.length
+
+  if (isMath) {
+    const fracCount = (text.match(/\\frac/g) || []).length
+    if (fracCount > 1 || len > 50) return 'text-xl landscape:text-lg'
+    if (len <= 25) return 'text-3xl landscape:text-2xl'
+    return 'text-2xl landscape:text-xl'
+  }
+
   if (len <= 20)  return 'text-4xl landscape:text-3xl'
   if (len <= 40)  return 'text-3xl landscape:text-2xl'
   if (len <= 80)  return 'text-2xl landscape:text-xl'
@@ -488,7 +503,8 @@ export const StudyCard = React.memo(function StudyCard({
 
             {/* Front Content Body (Pinch-to-zoom enabled) */}
             <div
-              className="flex-1 flex flex-col items-center justify-center px-6 py-6 landscape:px-10 landscape:py-8 text-center overflow-hidden w-full"
+              className="flashcard-content flex-1 flex flex-col items-center justify-center px-6 py-6 landscape:px-10 landscape:py-8 text-center overflow-hidden w-full"
+              data-center-math="true"
               onTouchStart={handleTouchStart}
               onTouchMove={handleTouchMove}
               onTouchEnd={handleTouchEnd}
@@ -589,7 +605,8 @@ export const StudyCard = React.memo(function StudyCard({
 
             {/* Back Content Body (Pinch-to-zoom enabled) */}
             <div
-              className="flex-1 flex flex-col items-center justify-center px-6 py-6 landscape:px-10 landscape:py-8 text-center overflow-hidden w-full"
+              className="flashcard-content flex-1 flex flex-col items-center justify-center px-6 py-6 landscape:px-10 landscape:py-8 text-center overflow-hidden w-full"
+              data-center-math="true"
               onTouchStart={handleTouchStart}
               onTouchMove={handleTouchMove}
               onTouchEnd={handleTouchEnd}

@@ -110,8 +110,13 @@ async function callGroqChat(userPrompt: string): Promise<string> {
     throw new ExplainError('API_ERROR', response.status, errorText)
   }
 
-  const data = typeof response.data === 'string' ? JSON.parse(response.data) : response.data
-  const content = data.choices?.[0]?.message?.content
+  let data: { choices?: Array<{ message?: { content?: string } }> }
+  try {
+    data = typeof response.data === 'string' ? JSON.parse(response.data) : response.data
+  } catch {
+    throw new ExplainError('API_ERROR', response.status, 'Invalid JSON response from model')
+  }
+  const content = data?.choices?.[0]?.message?.content
   if (!content || typeof content !== 'string' || content.trim() === '') {
     throw new ExplainError('API_ERROR', 200, 'Empty response from model')
   }

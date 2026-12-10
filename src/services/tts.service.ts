@@ -162,12 +162,16 @@ export class TTSService {
     const cleaned = cleanTextForSpeech(rawText)
     if (!cleaned) return
 
+    // Claim utterance ID BEFORE awaiting stop() so concurrent speak() calls
+    // cannot interleave and play stale utterances out of order.
+    const utteranceId = ++this.currentUtteranceId
+
     // Immediately stop any active speech before starting a new utterance
     if (this.isSpeaking) {
       await this.stop()
     }
+    if (this.currentUtteranceId !== utteranceId) return
 
-    const utteranceId = ++this.currentUtteranceId
     const chunks = splitIntoChunks(cleaned)
     if (chunks.length === 0) return
 

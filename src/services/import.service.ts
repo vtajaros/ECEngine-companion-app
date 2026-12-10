@@ -53,6 +53,9 @@
 import { FilePicker } from '@capawesome/capacitor-file-picker'
 import { Filesystem, Directory } from '@capacitor/filesystem'
 import { DB_PRIVATE_FILENAME, PICK_FILES_CANCELED_MSG } from '../config/app-config'
+import { closeDatabase, validateSqliteFile } from './db.service'
+
+const DB_TEMP_FILENAME = `${DB_PRIVATE_FILENAME}.tmp`
 
 /** Sentinel error thrown when the user dismisses the file picker without selecting a file. */
 export class UserCancelledError extends Error {
@@ -74,7 +77,6 @@ export class InvalidDatabaseFileError extends Error {
  * Expected 16-byte magic header at the beginning of all standard SQLite 3 database files.
  * ASCII string "SQLite format 3\0".
  */
-const SQLITE_MAGIC_HEADER = 'SQLite format 3\0'
 
 /**
  * Opens the native file picker, copies the selected SQLite database file into the
@@ -154,57 +156,44 @@ export async function importDatabaseFile(): Promise<string> {
   const destUri = destUriResult.uri
   const destAbsolutePath = destUri.startsWith('file://') ? destUri.slice(7) : destUri
 
-  // ── Step 3: Copy the picked file into private storage ────────────────────────
-  //
-  // FilePicker.copyFile({ from, to }) on Android:
-  //   - from: content:// URI string → passed to getUriByPath() which detects the
-  //           "content" scheme and returns it as-is for ContentResolver.openInputStream().
-  //   - to:   bare absolute path → passed to getUriByPath() which detects no
-  //           scheme and wraps it via FileProvider.getUriForFile(), then
-  //           ContentResolver.openOutputStream() writes to it.
-  // overwrite: true (default) ensures we always replace any pre-existing file.
+  const tempUriResult = await Filesystem.getUri({
+    path: DB_TEMP_FILENAME,
+    directory: Directory.Data,
+  })
+  const tempUri = tempUriResult.uri
+  const tempAbsolutePath = tempUri.startsWith('file://') ? tempUri.slice(7) : tempUri
+
+  // ── Step 3: Copy picked file to a temp path (never overwrite active DB yet) ──
   await FilePicker.copyFile({
     from: pickedPath,
-    to: destAbsolutePath,
+    to: tempAbsolutePath,
     overwrite: true,
   })
 
-  // ── Step 4: Validate SQLite 3 magic header ──────────────────────────────────
-  //
-  // MIME filtering in the picker is advisory only and not strictly enforced by all
-  // Android file managers. Validating the 16-byte SQLite header ("SQLite format 3\0")
-  // acts as the real validation gate before handing the path over to openDatabase().
-  // If validation fails, we clean up the invalid file from private storage immediately
-  // to avoid leaving a corrupt/stale file behind.
-  let isValidSqlite = false
-  try {
-    const fileData = await Filesystem.readFile({
-      path: DB_PRIVATE_FILENAME,
-      directory: Directory.Data,
-    })
-    const base64 = typeof fileData.data === 'string' ? fileData.data : ''
-    // 24 base64 characters are sufficient to decode the first 16-18 bytes
-    const binaryString = atob(base64.slice(0, 24))
-    const header = binaryString.slice(0, 16)
-    if (header === SQLITE_MAGIC_HEADER) {
-      isValidSqlite = true
-    }
-  } catch {
-    isValidSqlite = false
-  }
+  // ── Step 4: Validate SQLite DB natively without reading whole file into RAM ──
+  const isValidSqlite = await validateSqliteFile(tempAbsolutePath)
 
   if (!isValidSqlite) {
     try {
       await Filesystem.deleteFile({
-        path: DB_PRIVATE_FILENAME,
+        path: DB_TEMP_FILENAME,
         directory: Directory.Data,
       })
     } catch (cleanupErr) {
-      console.warn('[import] Failed to clean up invalid database file:', cleanupErr)
+      console.warn('[import] Failed to clean up invalid temp database file:', cleanupErr)
     }
     throw new InvalidDatabaseFileError()
   }
 
-  // ── Step 5: Return the validated destination path for openDatabase() ─────────
+  // ── Step 5: Close active connection & atomically swap temp → active DB ───────
+  await closeDatabase()
+  await Filesystem.rename({
+    from: DB_TEMP_FILENAME,
+    to: DB_PRIVATE_FILENAME,
+    directory: Directory.Data,
+    toDirectory: Directory.Data,
+  })
+
+  // ── Step 6: Return the validated destination path for openDatabase() ─────────
   return destAbsolutePath
 }

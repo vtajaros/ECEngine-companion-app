@@ -10,11 +10,12 @@ import {
 } from 'lucide-react'
 import { Card, MCQData, FlashcardData, FormulaData } from '../types'
 import { renderMath, renderPlainText } from '../lib/latex'
+import { resolveCorrectChoiceIndex, shouldStackChoices } from '../lib/utils'
 import { splitBundledLatex } from '../components/StudyCard'
 import { resolveImageSrc } from '../services/image.service'
 import { dbService } from '../services/db.service'
 import { ImageLightbox } from '../components/ImageLightbox'
-import { App as CapacitorApp } from '@capacitor/app'
+import { useBackButton } from '../hooks/useBackButton'
 
 // ─── Types & Themes ──────────────────────────────────────────────────────────
 
@@ -202,6 +203,8 @@ const MCQTableRow = memo(function MCQTableRow({
 }: MCQTableRowProps) {
   const { question, choices, answer, explanation, solutionImagePath, imagePath, choicesPlainText } =
     card.data
+  const correctIdx = resolveCorrectChoiceIndex(answer, choices)
+  const stacked = shouldStackChoices(choices)
   const hasSolution =
     !hideSolutions && ((explanation && explanation.trim().length > 0) || !!solutionImagePath)
 
@@ -237,15 +240,14 @@ const MCQTableRow = memo(function MCQTableRow({
             <div
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+                gridTemplateColumns: stacked ? '1fr' : 'repeat(auto-fit, minmax(180px, 1fr))',
                 gap: '4px 8px',
                 fontSize: '14px',
               }}
             >
-              {[0, 1, 2, 3].map((ci) => {
-                const choice = choices[ci]
+              {choices.map((choice, ci) => {
                 if (choice === undefined) return null
-                const isCorrectChoice = !hideAnswers && ci === answer
+                const isCorrectChoice = !hideAnswers && ci === correctIdx
                 return (
                   <div
                     key={ci}
@@ -263,9 +265,9 @@ const MCQTableRow = memo(function MCQTableRow({
                     }}
                   >
                     <span style={{ minWidth: '20px', fontWeight: 700, flexShrink: 0 }}>
-                      {CHOICE_LABELS[ci]}.
+                      {CHOICE_LABELS[ci] ?? String.fromCharCode(65 + ci)}.
                     </span>
-                    <span>
+                    <span className="mcq-choice-text">
                       <MathText text={choice} plainText={choicesPlainText?.[ci]} />
                     </span>
                   </div>
@@ -286,7 +288,7 @@ const MCQTableRow = memo(function MCQTableRow({
       >
         {!hideAnswers && (
           <span style={{ fontWeight: 700, color: 'var(--pt-text-primary)' }}>
-            <MathText text={choices[answer] ?? '—'} plainText={choicesPlainText?.[answer]} />
+            <MathText text={correctIdx >= 0 ? (choices[correctIdx] ?? '—') : '—'} plainText={correctIdx >= 0 ? choicesPlainText?.[correctIdx] : undefined} />
           </span>
         )}
         {hideAnswers && <span style={{ color: 'var(--pt-text-muted)' }}>—</span>}
@@ -536,17 +538,16 @@ const MCQGlossaryItem = memo(function MCQGlossaryItem({
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+          gridTemplateColumns: shouldStackChoices(choices) ? '1fr' : 'repeat(auto-fit, minmax(180px, 1fr))',
           gap: '4px 12px',
           marginTop: '10px',
           paddingLeft: '16px',
           fontSize: '14.5px',
         }}
       >
-        {[0, 1, 2, 3].map((ci) => {
-          const choice = choices[ci]
+        {choices.map((choice, ci) => {
           if (choice === undefined) return null
-          const isCorrectChoice = !hideAnswers && ci === answer
+          const isCorrectChoice = !hideAnswers && ci === resolveCorrectChoiceIndex(answer, choices)
           return (
             <div
               key={ci}
@@ -564,9 +565,9 @@ const MCQGlossaryItem = memo(function MCQGlossaryItem({
               }}
             >
               <span style={{ minWidth: '20px', fontWeight: 700, flexShrink: 0 }}>
-                {CHOICE_LABELS[ci]}.
+                {CHOICE_LABELS[ci] ?? String.fromCharCode(65 + ci)}.
               </span>
-              <span>
+              <span className="mcq-choice-text">
                 <MathText text={choice} plainText={choicesPlainText?.[ci]} />
               </span>
             </div>
@@ -782,18 +783,13 @@ export function TestPaperView({
     lightboxSrcRef.current = lightboxSrc
   }, [lightboxSrc])
 
-  useEffect(() => {
-    const listenerPromise = CapacitorApp.addListener('backButton', () => {
-      if (lightboxSrcRef.current) {
-        setLightboxSrc(null)
-        return
-      }
-      onExit()
-    })
-    return () => {
-      listenerPromise.then((handle) => handle.remove()).catch(() => {})
+  useBackButton(() => {
+    if (lightboxSrcRef.current) {
+      setLightboxSrc(null)
+      return
     }
-  }, [onExit])
+    onExit()
+  }, true, 10)
 
   // Load cards and description if not provided via props
   useEffect(() => {

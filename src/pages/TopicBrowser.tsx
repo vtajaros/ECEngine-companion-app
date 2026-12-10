@@ -515,6 +515,7 @@ export interface TopicBrowserProps {
   ) => void
   onStartGauntlet?: (config: GauntletArcadeConfig) => void
   onOpenSettings?: () => void
+  onDatabaseImported?: () => void
 }
 
 export function TopicBrowser({
@@ -533,6 +534,7 @@ export function TopicBrowser({
   onSelectTopic,
   onStartGauntlet,
   onOpenSettings,
+  onDatabaseImported,
 }: TopicBrowserProps = {}) {
   const [localMode, setLocalMode] = useState<BrowserMode>('looksfam')
   const [deckViewMode, setDeckViewMode] = useState<DeckViewMode>('custom')
@@ -658,7 +660,8 @@ export function TopicBrowser({
     setIsImporting(true)
     try {
       const resolvedPath = await importDatabaseFile()
-      await openDatabase(resolvedPath)
+      await openDatabase(resolvedPath, true)
+      onDatabaseImported?.()
       await fetchTopics()
     } catch (err: unknown) {
       if (err instanceof UserCancelledError) {
@@ -1341,7 +1344,6 @@ export function TopicBrowser({
                 {error}
               </div>
 
-              {/* TEMP: manual test button, replace with real import empty-state UI later */}
               <button
                 type="button"
                 onClick={handleImport}
@@ -1349,7 +1351,7 @@ export function TopicBrowser({
                 className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[#00ff41]/10 border border-[#00ff41]/20 px-4 py-2.5 text-xs font-semibold text-[#00ff41] shadow-[0_0_10px_rgba(0,255,65,0.1)] hover:bg-[#00ff41]/20 hover:border-[#00ff41]/40 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
               >
                 <RefreshCw size={14} className={isImporting ? 'animate-spin text-[#00ff41]' : ''} />
-                <span>{isImporting ? 'Importing...' : 'Import Database (Temp)'}</span>
+                <span>{isImporting ? 'Importing...' : 'Import Database'}</span>
               </button>
             </div>
           )}

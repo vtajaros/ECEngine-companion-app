@@ -10,7 +10,7 @@ import {
   Layers,
   X,
 } from 'lucide-react'
-import { App as CapacitorApp } from '@capacitor/app'
+import { useBackButton } from '../../hooks/useBackButton'
 import { Subject } from '../../types'
 import {
   GauntletArcadeConfig,
@@ -58,21 +58,19 @@ export const GauntletArcadeHome: React.FC<GauntletArcadeHomeProps> = ({
   const selectedCount = config.tosTopicIds?.length || 0
 
   const isTopicModalOpenRef = useRef(isTopicModalOpen)
-  isTopicModalOpenRef.current = isTopicModalOpen
-
-  // Intercept Android hardware / gesture back button to exit setup (or close topic modal if open)
   useEffect(() => {
-    const listenerPromise = CapacitorApp.addListener('backButton', () => {
-      if (isTopicModalOpenRef.current) {
-        setIsTopicModalOpen(false)
-      } else {
-        onExit()
-      }
-    })
-    return () => {
-      listenerPromise.then((handle) => handle.remove()).catch(() => {})
+    isTopicModalOpenRef.current = isTopicModalOpen
+  }, [isTopicModalOpen])
+
+  // Intercept Android hardware / gesture back button at root priority (0)
+  // so active sessions/modals (priority 10-30) always win when mounted above.
+  useBackButton(() => {
+    if (isTopicModalOpenRef.current) {
+      setIsTopicModalOpen(false)
+    } else {
+      onExit()
     }
-  }, [onExit])
+  }, true, 0)
 
   useEffect(() => {
     gauntletStorageService.getStats().then(setStats)

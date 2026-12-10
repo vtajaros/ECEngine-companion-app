@@ -32,8 +32,13 @@ dist-ssr/
 *.sln
 *.sw?
 
+# Keystores & Release Signing Secrets
+*.jks
+*.keystore
+*.p12
+keystore.properties
+
 # Capacitor
-android/
 ios/
 
 # Scratch & Personal Notes

@@ -109,10 +109,10 @@ Instant filtering across the 4 Philippine ECE Board Exam subject areas:
 Supports MCQ, Flashcard, Formula, and Mixed deck types, with live per-subject deck counts.
 
 ### 📦 Database & Asset Portability
-- **Offline SQLite Engine**: Imports `.db`/`.sqlite` snapshots exported from desktop ECEngine, via `@capacitor-community/sqlite`. The import is a one-way copy — the companion never connects back to or modifies the desktop database.
+- **Offline SQLite Engine + Local Progress Overlay**: Imports `.db`/`.sqlite` snapshots exported from desktop ECEngine via `@capacitor-community/sqlite` (atomic temp-file validation & swap). The imported database stays strictly read-only, while mobile study attempts are persisted in a separate local progress overlay (`progress.service.ts`) that survives DB re-imports and feeds weighted question sampling.
 - **Unpacked Image Bundles**: Zip archive extraction and filesystem resolution for question, answer, and explanation diagrams, via `@capacitor/filesystem`.
 - **Native Android Clipboard**: `@capacitor/clipboard` with multi-tier fallbacks for reliable prompt copying across Android versions.
-- **Multi-Provider AI Settings**: Local storage of your own API key for Google Gemini, Anthropic Claude, OpenAI, or a custom OpenAI-compatible endpoint — used only for the optional AI Explain feature.
+- **Groq AI Explain**: Local on-device storage of your own Groq API key (`openai/gpt-oss-120b` via `@capacitor/preferences`, with `android:allowBackup="false"` so keys are never uploaded to cloud backup) — used only for the optional AI Explain feature.
 - **Native Plugin Patching**: Managed via `patch-package` to persist native Android optimizations (such as TTS locale caching and promise-safe stop lifecycle handling) deterministically across builds.
 
 ---
@@ -238,11 +238,12 @@ ecengine_companion/
 │   │   ├── db.service.ts             # SQLite service: getCards, getCardsWithProgress, getAllCardsByTopic,
 │   │   │                             #   getGauntletCards, getGauntletPoolSizes, getTosTopicStats,
 │   │   │                             #   and virtual tos_* topic ID routing
-│   │   ├── dbImport.service.ts       # File picker & database import
-│   │   ├── explain.service.ts        # Multi-provider LLM API client
+│   │   ├── import.service.ts         # Atomic file picker & SQLite schema-validated import
+│   │   ├── explain.service.ts        # Groq AI Explain API client
 │   │   ├── flashcardBookmark.service.ts # Flashcard & Formula bookmark manager
 │   │   ├── gauntlet-storage.service.ts # High scores & best streaks storage
 │   │   ├── image.service.ts          # Unpacked image resolution
+│   │   ├── progress.service.ts       # Local read-only-safe mobile progress overlay
 │   │   └── tts.service.ts            # Pipelined sentence streaming & cancellation TTS service
 │   ├── types/                        # Shared TypeScript models (Card, MCQData, FlashcardData, FormulaData)
 │   ├── App.tsx                       # Root state machine, background listeners & session router

@@ -3,19 +3,21 @@ import {
   Heart,
   Flame,
   X,
+  Pause,
   AlertCircle,
   Volume2,
   VolumeX,
   Bookmark,
   SkipForward,
 } from 'lucide-react'
-import { App as CapacitorApp } from '@capacitor/app'
+import { useBackButton } from '../hooks/useBackButton'
 import { Card, MCQData } from '../types'
 import {
   GauntletArcadeConfig,
   extractFeatures,
   estimateParMs,
   difficultyWeight,
+  getSurvivalDifficultyMultiplier,
   scoreAnswer,
   isLifeBonusStreak,
   isScoreLifeBonus,
@@ -24,12 +26,13 @@ import {
   LINGER_WRONG_MS,
 } from '../lib/gauntlet'
 import { shuffleChoices, isSafeToShuffleChoices } from '../lib/scrambler'
-import { shuffleArray } from '../lib/utils'
+import { shuffleArray, resolveCorrectChoiceIndex, shouldStackChoices } from '../lib/utils'
 import { renderMath, renderPlainText } from '../lib/latex'
 import { resolveImageSrc } from '../services/image.service'
 import { bookmarkService } from '../services/bookmark.service'
+import { progressService } from '../services/progress.service'
 import { useSound, getSoundsMuted, setSoundsMuted } from '../hooks/useSound'
-import { useGauntletMusic, getSurvivalMusicRegion } from '../hooks/useGauntletMusic'
+import { useGauntletMusic, getSurvivalMusicRegion, getTimedMusicRegion } from '../hooks/useGauntletMusic'
 import { gauntletStorageService, GauntletStats } from '../services/gauntlet-storage.service'
 import {
   GauntletSummaryModal,
@@ -37,6 +40,7 @@ import {
   GauntletMistake,
   GauntletAnswerRecord,
 } from '../components/gauntlet/GauntletSummaryModal'
+import { GauntletPauseModal } from '../components/gauntlet/GauntletPauseModal'
 import { LeaveConfirmModal } from '../components/LeaveConfirmModal'
 import { ImageLightbox } from '../components/ImageLightbox'
 import { GauntletCountdown } from '../components/gauntlet/GauntletCountdown'
@@ -177,7 +181,7 @@ const QuestionView = React.memo<QuestionViewProps>(
             </div>
 
             {/* Choices List */}
-            <div className="flex flex-col gap-2.5">
+            <div className={shouldStackChoices(activeQuestion.choices) ? 'flex flex-col gap-2.5' : 'grid grid-cols-1 sm:grid-cols-2 gap-2.5'}>
               {activeQuestion.choices.map((_, idx) => {
                 const letter = CHOICE_LETTERS[idx] || String.fromCharCode(65 + idx)
                 const isCorrect = idx === activeQuestion.answerIndex
@@ -203,7 +207,7 @@ const QuestionView = React.memo<QuestionViewProps>(
 
                 return (
                   <button
-                    key={idx}
+                    key={`${activeQuestion.card.id}-${idx}`}
                     type="button"
                     disabled={isAnsweringLocked}
                     onClick={() => onChoiceClick(idx)}
@@ -215,7 +219,7 @@ const QuestionView = React.memo<QuestionViewProps>(
                       {letter}
                     </span>
                     <span
-                      className="text-sm sm:text-base leading-snug break-words flex-1 pt-0.5"
+                      className="mcq-choice-text text-sm sm:text-base leading-snug break-words flex-1 pt-0.5"
                       dangerouslySetInnerHTML={{
                         __html: choicesHtml[idx] || '',
                       }}
@@ -256,9 +260,13 @@ export const GauntletSession: React.FC<GauntletSessionProps> = ({
 
   // Game run state — reshuffled for each session and on "Run it Back"
   const [deckPool, setDeckPool] = useState<Card[]>(() => shuffleArray([...cards]))
-  useEffect(() => {
-    setDeckPool(shuffleArray([...cards]))
-  }, [cards])
+  const survivalScoreMult = useMemo(
+    () =>
+      config.mode === 'survival'
+        ? getSurvivalDifficultyMultiplier(config.perQuestionSec, config.startingLives).scoreMult
+        : 1,
+    [config.mode, config.perQuestionSec, config.startingLives]
+  )
   const [cardIndex, setCardIndex] = useState(0)
   const [score, setScore] = useState(0)
   const [streak, setStreak] = useState(0)
@@ -321,6 +329,12 @@ export const GauntletSession: React.FC<GauntletSessionProps> = ({
   const [notification, setNotification] = useState<{ text: string; color: string } | null>(null)
 
   // Dialogs
+  const [isPaused, setIsPaused] = useState(false)
+  const isPausedRef = useRef(isPaused)
+  useEffect(() => {
+    isPausedRef.current = isPaused
+  }, [isPaused])
+
   const [showExitConfirm, setShowExitConfirm] = useState(false)
   const showExitConfirmRef = useRef(showExitConfirm)
   useEffect(() => {
@@ -351,31 +365,30 @@ export const GauntletSession: React.FC<GauntletSessionProps> = ({
     gauntletMusic.setState(config.mode === 'survival' ? 'enemiesNearby' : 'battle1')
   }, [config.mode, gauntletMusic])
 
-  // Intercept hardware/gesture back button on Android
-  useEffect(() => {
-    const listenerPromise = CapacitorApp.addListener('backButton', () => {
-      if (lightboxSrcRef.current) {
-        setLightboxSrc(null)
-        return
-      }
-      if (isCountingDownRef.current) {
-        handleCountdownCancel()
-        return
-      }
-      if (runResultRef.current) {
-        onExit()
-        return
-      }
-      if (showExitConfirmRef.current) {
-        setShowExitConfirm(false)
-        return
-      }
-      setShowExitConfirm(true)
-    })
-    return () => {
-      listenerPromise.then((handle) => handle.remove()).catch(() => {})
+  // Intercept hardware/gesture back button on Android (session priority = 10)
+  useBackButton(() => {
+    if (lightboxSrcRef.current) {
+      setLightboxSrc(null)
+      return
     }
-  }, [onExit, handleCountdownCancel])
+    if (isCountingDownRef.current) {
+      handleCountdownCancel()
+      return
+    }
+    if (runResultRef.current) {
+      onExit()
+      return
+    }
+    if (showExitConfirmRef.current) {
+      setShowExitConfirm(false)
+      return
+    }
+    if (isPausedRef.current) {
+      setIsPaused(false)
+      return
+    }
+    setIsPaused(true)
+  }, true, 10)
 
   // Start background music on mount with stealth ambient for countdown, and clean up on exit
   useEffect(() => {
@@ -400,7 +413,8 @@ export const GauntletSession: React.FC<GauntletSessionProps> = ({
     if (!currentCard || !currentMcq || !Array.isArray(currentMcq.choices)) return null
 
     const rawChoices = currentMcq.choices
-    const rawAnswer = currentMcq.answer ?? 0
+    const resolved = resolveCorrectChoiceIndex(currentMcq.answer, rawChoices)
+    const rawAnswer = resolved >= 0 ? resolved : 0
 
     let finalChoices = [...rawChoices]
     let finalAnswer = rawAnswer
@@ -495,13 +509,17 @@ export const GauntletSession: React.FC<GauntletSessionProps> = ({
           console.warn('[GauntletSession] Failed to save stats:', err)
         })
 
+      const derivedTotal = finalAnswers.filter((a) => a.outcome !== 'skipped').length
+      const derivedCorrect = finalAnswers.filter((a) => a.isCorrect).length
+      const derivedWrong = finalAnswers.filter((a) => a.outcome === 'wrong' || a.outcome === 'timeout').length
+
       setRunResult({
         mode: config.mode,
         score: finalScore,
         bestStreak: finalBestStreak,
-        totalAnswered,
-        correctCount,
-        wrongCount,
+        totalAnswered: Math.max(totalAnswered, derivedTotal),
+        correctCount: Math.max(correctCount, derivedCorrect),
+        wrongCount: Math.max(wrongCount, derivedWrong),
         durationMs: Date.now() - sessionStartTime,
         isNewHighScore,
         isNewBestStreak,
@@ -542,7 +560,11 @@ export const GauntletSession: React.FC<GauntletSessionProps> = ({
       parMs: activeQuestion.parMs,
       weight: activeQuestion.weight,
       streakBefore: streak,
+      scoreMult: survivalScoreMult,
     })
+    if (!activeQuestion.card.isGenerated) {
+      void progressService.recordCardResult(activeQuestion.card.id, false)
+    }
     const newScore = Math.max(0, score + scored.points)
     setScore(newScore)
 
@@ -612,30 +634,49 @@ export const GauntletSession: React.FC<GauntletSessionProps> = ({
     bestStreak,
     skipsAvailable,
     skipEarnStreak,
+    survivalScoreMult,
   ])
 
-  // Time Trial Session Countdown
+  // Time Trial Session Countdown (ticks cleanly without calling finishRun inside state updater)
   useEffect(() => {
-    if (isCountingDown || config.mode !== 'timetrial' || runResult || isGameOverRef.current || isAnsweringLocked) return
+    if (isCountingDown || isPaused || config.mode !== 'timetrial' || runResult || isGameOverRef.current) return
 
     const interval = setInterval(() => {
-      setTimeTrialTimeLeft((prev) => {
-        if (prev <= 1) {
-          clearInterval(interval)
-          finishRun(mistakes, allAnswers, score, bestStreak)
-          return 0
-        }
-        return prev - 1
-      })
+      setTimeTrialTimeLeft((prev) => (prev <= 1 ? 0 : prev - 1))
     }, 1000)
 
     return () => clearInterval(interval)
-  }, [isCountingDown, config.mode, runResult, finishRun, mistakes, allAnswers, score, bestStreak, isAnsweringLocked])
+  }, [isCountingDown, isPaused, config.mode, runResult])
+
+  // Trigger Time Trial completion & dynamic music escalation
+  useEffect(() => {
+    if (isCountingDown || config.mode !== 'timetrial' || runResult || isGameOverRef.current) return
+    if (timeTrialTimeLeft <= 0) {
+      finishRun(mistakes, allAnswers, score, bestStreak)
+      return
+    }
+    const region = getTimedMusicRegion(timeTrialTimeLeft * 1000, config.durationSec * 1000)
+    gauntletMusic.setState(region)
+    gauntletMusic.setLowHealth(timeTrialTimeLeft <= 15)
+  }, [
+    isCountingDown,
+    config.mode,
+    config.durationSec,
+    runResult,
+    timeTrialTimeLeft,
+    finishRun,
+    mistakes,
+    allAnswers,
+    score,
+    bestStreak,
+    gauntletMusic,
+  ])
 
   // Survival Per-Question Countdown (skips if config.perQuestionSec === 0)
   useEffect(() => {
     if (
       isCountingDown ||
+      isPaused ||
       config.mode !== 'survival' ||
       config.perQuestionSec === 0 ||
       runResult ||
@@ -661,7 +702,7 @@ export const GauntletSession: React.FC<GauntletSessionProps> = ({
     }, 250)
 
     return () => clearInterval(interval)
-  }, [isCountingDown, cardIndex, config.mode, config.perQuestionSec, runResult, isAnsweringLocked, handleTimeout])
+  }, [isCountingDown, isPaused, cardIndex, config.mode, config.perQuestionSec, runResult, isAnsweringLocked, handleTimeout])
 
   // Answer selection handler
   const handleChoiceClick = useCallback(
@@ -682,7 +723,11 @@ export const GauntletSession: React.FC<GauntletSessionProps> = ({
           parMs: activeQuestion.parMs,
           weight: activeQuestion.weight,
           streakBefore: streak,
+          scoreMult: survivalScoreMult,
         })
+        if (!activeQuestion.card.isGenerated) {
+          void progressService.recordCardResult(activeQuestion.card.id, true)
+        }
 
         const newScore = Math.max(0, score + scored.points)
         const nextStreak = streak + 1
@@ -771,7 +816,11 @@ export const GauntletSession: React.FC<GauntletSessionProps> = ({
           parMs: activeQuestion.parMs,
           weight: activeQuestion.weight,
           streakBefore: streak,
+          scoreMult: survivalScoreMult,
         })
+        if (!activeQuestion.card.isGenerated) {
+          void progressService.recordCardResult(activeQuestion.card.id, false)
+        }
 
         const newScore = Math.max(0, score + scored.points)
         setScore(newScore)
@@ -850,6 +899,7 @@ export const GauntletSession: React.FC<GauntletSessionProps> = ({
       finishRun,
       skipsAvailable,
       skipEarnStreak,
+      survivalScoreMult,
     ]
   )
 
@@ -937,8 +987,19 @@ export const GauntletSession: React.FC<GauntletSessionProps> = ({
             </div>
           </div>
 
-          {/* Right: Audio Toggles & Lives/Clock */}
+          {/* Right: Pause, Audio Toggle & Lives/Clock */}
           <div className="flex items-center gap-2 shrink-0">
+            {/* Pause Button */}
+            <button
+              type="button"
+              onClick={() => setIsPaused(true)}
+              disabled={isCountingDown || Boolean(runResult)}
+              className="p-1.5 rounded-lg border border-neutral-800 bg-neutral-900 text-neutral-300 hover:border-amber-400/50 hover:text-amber-400 transition-all active:scale-95 disabled:opacity-40"
+              title="Pause Run"
+            >
+              <Pause size={15} />
+            </button>
+
             {/* Audio Toggle */}
             <button
               type="button"
@@ -1097,6 +1158,16 @@ export const GauntletSession: React.FC<GauntletSessionProps> = ({
         />
       )}
 
+      {/* Pause modal (desktop parity) */}
+      <GauntletPauseModal
+        isOpen={isPaused}
+        onResume={() => setIsPaused(false)}
+        onQuit={() => {
+          setIsPaused(false)
+          setShowExitConfirm(true)
+        }}
+      />
+
       {/* Confirmation modal before discarding run */}
       <LeaveConfirmModal
         isOpen={showExitConfirm}
@@ -1123,6 +1194,9 @@ export const GauntletSession: React.FC<GauntletSessionProps> = ({
             isGameOverRef.current = false
             setScore(0)
             setStreak(0)
+            setBestStreak(0)
+            setIsPaused(false)
+            setSessionStartTime(Date.now())
             setLives(config.startingLives)
             setMistakes([])
             setAllAnswers([])

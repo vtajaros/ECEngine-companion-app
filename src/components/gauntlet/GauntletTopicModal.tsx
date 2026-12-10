@@ -48,6 +48,7 @@ export const GauntletTopicModal: React.FC<GauntletTopicModalProps> = ({
   // Sync state whenever modal opens
   useEffect(() => {
     if (isOpen) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- Reset modal draft selection when opened
       setLocalSelected(selectedTopicIds)
       setSearchQuery('')
       if (activeSubjects && activeSubjects.length === 1) {

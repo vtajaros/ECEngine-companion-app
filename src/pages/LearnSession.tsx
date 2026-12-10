@@ -13,9 +13,11 @@ import type { LearnPipelineSettings } from '../lib/learnPipeline'
 import { reshuffleCardChoices } from '../lib/scrambler'
 import { useTTS } from '../hooks/useTTS'
 import { useSound } from '../hooks/useSound'
-import { App as CapacitorApp } from '@capacitor/app'
+import { useBackButton } from '../hooks/useBackButton'
 import { LeaveConfirmModal } from '../components/LeaveConfirmModal'
 import { copyToClipboard } from '../services/clipboard.service'
+import { progressService } from '../services/progress.service'
+import { resolveCorrectChoiceIndex, shouldStackChoices } from '../lib/utils'
 
 interface LearnSessionProps {
   topicId: string
@@ -108,30 +110,22 @@ export function LearnSession({ topicId, topicName, initialCards, onExit, onOpenS
     isActiveStudyStateRef.current = isActiveStudyState
   }, [isActiveStudyState])
 
-  // Intercept hardware/gesture back button on Android
-  useEffect(() => {
-    const listenerPromise = CapacitorApp.addListener('backButton', () => {
-      // 1. If image lightbox is open, close image preview only
-      if (lightboxSrcRef.current) {
-        setLightboxSrc(null)
-        return
-      }
-      // 2. If exit confirm modal is open, dismiss the modal
-      if (showExitConfirmRef.current) {
-        setShowExitConfirm(false)
-        return
-      }
-      // 3. Otherwise, check study state
-      if (isActiveStudyStateRef.current) {
-        setShowExitConfirm(true)
-      } else {
-        onExit()
-      }
-    })
-    return () => {
-      listenerPromise.then((handle) => handle.remove()).catch(() => {})
+  // Intercept hardware/gesture back button on Android (session priority = 10)
+  useBackButton(() => {
+    if (lightboxSrcRef.current) {
+      setLightboxSrc(null)
+      return
     }
-  }, [onExit])
+    if (showExitConfirmRef.current) {
+      setShowExitConfirm(false)
+      return
+    }
+    if (isActiveStudyStateRef.current) {
+      setShowExitConfirm(true)
+    } else {
+      onExit()
+    }
+  }, true, 10)
 
   // Fetch topic cards on mount (cards + bookmarks fire in parallel)
   useEffect(() => {
@@ -143,7 +137,7 @@ export function LearnSession({ topicId, topicName, initialCards, onExit, onOpenS
     // Fire both fetches concurrently — neither blocks the other
     const cardsPromise = (initialCards && initialCards.length > 0)
       ? Promise.resolve(initialCards)
-      : dbService.getAllCardsByTopic(topicId)
+      : dbService.getCardsWithProgress(topicId)
 
     Promise.all([
       cardsPromise,
@@ -154,6 +148,7 @@ export function LearnSession({ topicId, topicName, initialCards, onExit, onOpenS
         const mcqCards = allCards.filter((c) => c.type === 'mcq')
         // Run the pipeline (filter/shuffle/sample) if settings were provided
         const queue = learnSettings ? await buildLearnQueue(mcqCards, learnSettings) : mcqCards
+        if (isCancelled) return
         setCards(queue)
         setBookmarkedIds(savedBookmarks)
         const parts = partitionCards(queue, 5, 3)
@@ -295,7 +290,10 @@ ${mcqData.question}
 CHOICES:
 ${choicesBlock}
 
-CORRECT ANSWER: ${String.fromCharCode(65 + mcqData.answer)}. ${mcqData.choices[mcqData.answer]}
+CORRECT ANSWER: ${(() => {
+  const cIdx = resolveCorrectChoiceIndex(mcqData.answer, mcqData.choices)
+  return cIdx >= 0 ? `${String.fromCharCode(65 + cIdx)}. ${mcqData.choices[cIdx]}` : 'N/A'
+})()}
 
 Please explain:
 1. Why the correct answer is right
@@ -317,7 +315,8 @@ Please explain:
     stop()
 
     const isIdk = choiceIdx === 'idk'
-    const isCorrect = !isIdk && choiceIdx === mcqData.answer
+    const correctIdx = resolveCorrectChoiceIndex(mcqData.answer, mcqData.choices)
+    const isCorrect = !isIdk && choiceIdx === correctIdx
     const cardId = currentCard.id
 
     setSelectedChoiceIndex(isIdk ? null : choiceIdx)
@@ -329,6 +328,9 @@ Please explain:
     setCardStats((prev) => {
       const prevStat = prev[cardId] ?? { wasCorrectFirstTry: false, usedIDK: false, attemptCount: 0 }
       const isFirstAttempt = prevStat.attemptCount === 0
+      if (isFirstAttempt && !currentCard.isGenerated) {
+        void progressService.recordCardResult(cardId, isCorrect)
+      }
       return {
         ...prev,
         [cardId]: {
@@ -637,10 +639,11 @@ Please explain:
               </div>
 
               {/* Choices List */}
-              <div className="flex flex-col gap-2.5">
+              <div className={shouldStackChoices(mcqData.choices) ? 'flex flex-col gap-2.5' : 'grid grid-cols-1 sm:grid-cols-2 gap-2.5'}>
                 {mcqData.choices.map((_, idx) => {
                   const letter = String.fromCharCode(65 + idx)
-                  const isCorrect = idx === mcqData.answer
+                  const correctIdx = resolveCorrectChoiceIndex(mcqData.answer, mcqData.choices)
+                  const isCorrect = idx === correctIdx
                   const isSelected = idx === selectedChoiceIndex
 
                   let btnStyle = 'border-neutral-800 bg-neutral-900/60 text-neutral-200 hover:border-neutral-700 hover:bg-neutral-900'
@@ -671,7 +674,7 @@ Please explain:
                         {letter}
                       </span>
                       <span
-                        className="text-sm sm:text-base leading-snug break-words flex-1 pt-0.5"
+                        className="mcq-choice-text text-sm sm:text-base leading-snug break-words flex-1 pt-0.5"
                         dangerouslySetInnerHTML={{ __html: choicesHtml[idx] }}
                       />
                     </button>

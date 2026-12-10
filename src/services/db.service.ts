@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { Card, Topic, Subject } from '../types'
 import { SUBJECT_MAP, REVERSE_SUBJECT_MAP } from '../lib/subjectColors'
 import { DB_PRIVATE_FILENAME } from '../config/app-config'
+import { progressService } from './progress.service'
 
 // ── Database Connection State ────────────────────────────────────────────────
 
@@ -11,6 +12,39 @@ const sqlite = new SQLiteConnection(CapacitorSQLite)
 let db: SQLiteDBConnection | null = null
 let currentDbPath: string | null = null
 let cachedTopicsWithCardCounts: TopicWithCardCount[] | null = null
+let openInFlight: Promise<void> | null = null
+
+/**
+ * Validates that a candidate file path is a readable SQLite database containing
+ * the expected ECEngine schema (`topics` and `cards` tables) without reading the
+ * file into JS memory as Base64.
+ */
+export async function validateSqliteFile(tempAbsolutePath: string): Promise<boolean> {
+  let tempConn: SQLiteDBConnection | null = null
+  try {
+    tempConn = await sqlite.createNCConnection(tempAbsolutePath, 1)
+    await tempConn.open()
+    const res = await tempConn.query(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('topics', 'cards')"
+    )
+    const names = new Set((res.values ?? []).map((r: { name?: string }) => r.name))
+    return names.has('topics') && names.has('cards')
+  } catch {
+    return false
+  } finally {
+    if (tempConn) {
+      try {
+        const isOpenRes = await tempConn.isDBOpen()
+        if (isOpenRes.result) {
+          await tempConn.close()
+        }
+        await sqlite.closeNCConnection(tempAbsolutePath)
+      } catch {
+        // Best-effort cleanup of validation handle
+      }
+    }
+  }
+}
 
 /**
  * Invalidates the in-memory cache for topics with card counts.
@@ -39,26 +73,52 @@ export async function getPreviouslyImportedDbPath(): Promise<string | null> {
 
 /**
  * Opens a SQLite database at the given file path or database name in read-only mode.
+ * Serialized with a module-level mutex to prevent concurrent cold-boot races.
  */
-export async function openDatabase(filePath: string): Promise<void> {
-  if (db) {
-    await closeDatabase()
-  } else {
-    invalidateTopicsCache()
+export async function openDatabase(filePath: string, forceReopen = false): Promise<void> {
+  if (openInFlight) {
+    await openInFlight
+    if (!forceReopen && db && currentDbPath === filePath) {
+      return
+    }
   }
 
-  // Non-conformed database paths (containing slashes) are opened via createNCConnection
-  // which defaults to read-only mode in the plugin. Standard conformed DB names use createConnection.
-  const isNC = filePath.includes('/') || filePath.includes('\\')
-  if (isNC) {
-    db = await sqlite.createNCConnection(filePath, 1)
-  } else {
-    const dbName = filePath.endsWith('.db') ? filePath.slice(0, -3) : filePath
-    db = await sqlite.createConnection(dbName, false, 'no-encryption', 1, true)
+  if (!forceReopen && db && currentDbPath === filePath) {
+    try {
+      const isOpenRes = await db.isDBOpen()
+      if (isOpenRes.result) return
+    } catch {
+      // Fall through to reopen
+    }
   }
 
-  currentDbPath = filePath
-  await db.open()
+  const doOpen = async () => {
+    if (db) {
+      await closeDatabase()
+    } else {
+      invalidateTopicsCache()
+    }
+
+    // Non-conformed database paths (containing slashes) are opened via createNCConnection
+    // which defaults to read-only mode in the plugin. Standard conformed DB names use createConnection.
+    const isNC = filePath.includes('/') || filePath.includes('\\')
+    if (isNC) {
+      db = await sqlite.createNCConnection(filePath, 1)
+    } else {
+      const dbName = filePath.endsWith('.db') ? filePath.slice(0, -3) : filePath
+      db = await sqlite.createConnection(dbName, false, 'no-encryption', 1, true)
+    }
+
+    currentDbPath = filePath
+    await db.open()
+  }
+
+  openInFlight = doOpen()
+  try {
+    await openInFlight
+  } finally {
+    openInFlight = null
+  }
 }
 
 /**
@@ -389,7 +449,8 @@ export const dbService = {
         ORDER BY c.order_index ASC, c.created_at ASC
       `
       const rows = await executeQuery(sql, topicParams)
-      return z.array(CardWithProgressRowSchema).parse(rows).map(row => parseCardRow(row, topicId))
+      const parsed = z.array(CardWithProgressRowSchema).parse(rows).map(row => parseCardRow(row, topicId))
+      return progressService.mergeCardsWithLocalProgress(parsed)
     }
 
     const tosCol = hasTos ? 'c.tos_topic_id' : 'NULL as tos_topic_id'
@@ -403,7 +464,8 @@ export const dbService = {
       ORDER BY c.order_index ASC, c.created_at ASC
     `
     const rows = await executeQuery(sql, [topicId])
-    return z.array(CardWithProgressRowSchema).parse(rows).map(row => parseCardRow(row, topicId))
+    const parsed = z.array(CardWithProgressRowSchema).parse(rows).map(row => parseCardRow(row, topicId))
+    return progressService.mergeCardsWithLocalProgress(parsed)
   },
 
   /**
@@ -429,7 +491,8 @@ export const dbService = {
         ORDER BY c.order_index ASC, c.created_at ASC
       `
       const rows = await executeQuery(sql, topicParams)
-      return z.array(CardWithProgressRowSchema).parse(rows).map(row => parseCardRow(row, topicId))
+      const parsed = z.array(CardWithProgressRowSchema).parse(rows).map(row => parseCardRow(row, topicId))
+      return progressService.mergeCardsWithLocalProgress(parsed)
     }
 
     const tosCol = hasTos ? 'c.tos_topic_id' : 'NULL as tos_topic_id'
@@ -459,7 +522,8 @@ export const dbService = {
     }
 
     const rows = await executeQuery(sql, params)
-    return z.array(CardWithProgressRowSchema).parse(rows).map(row => parseCardRow(row, topicId))
+    const parsed = z.array(CardWithProgressRowSchema).parse(rows).map(row => parseCardRow(row, topicId))
+    return progressService.mergeCardsWithLocalProgress(parsed)
   },
 
   /**
@@ -604,6 +668,10 @@ export const dbService = {
       ? subjectsInput
       : (subjectsInput === 'ALL' ? ['MATH', 'GEAS', 'ELECS', 'EST'] : [subjectsInput])
 
+    if (subjects.length === 0) {
+      return []
+    }
+
     if (subjects.length > 0 && subjects.length < 4) {
       const allowedNames: string[] = []
       for (const s of subjects) {
@@ -637,7 +705,8 @@ export const dbService = {
     }
 
     const rows = await executeQuery(sql, params)
-    return z.array(CardRowSchema).parse(rows).map(row => parseCardRow(row))
+    const parsed = z.array(CardRowSchema).parse(rows).map(row => parseCardRow(row))
+    return progressService.mergeCardsWithLocalProgress(parsed)
   },
 
   /**

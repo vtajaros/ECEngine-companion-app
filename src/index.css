@@ -98,6 +98,9 @@ html, body {
 #root {
   height: 100%;
   overflow: hidden;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  box-sizing: border-box;
 }
 
 /* ── Gauntlet Hardware-Accelerated Mobile Animations ──────────────────────── */
@@ -173,4 +176,71 @@ html, body {
   animation: gauntlet-slide-up 280ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
   will-change: transform, opacity;
 }
+
+/* ── KaTeX Alignment & Layout Parity (from desktop globals.css) ─────────────
+   KaTeX applies text-align:center on BOTH .katex-display AND .katex-display > .katex
+   by default. We left-align equations in MCQ questions/choices, and re-center them
+   inside flashcards, formulas, and explicitly centered containers. */
+.katex-display,
+.katex-display > .katex,
+.katex-display > .katex > .katex-html {
+  text-align: left !important;
+  text-align: -webkit-left !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+}
+
+.katex-display.fleqn {
+  padding-left: 0 !important;
+}
+
+.text-center .katex-display,
+.text-center .katex-display > .katex,
+.text-center .katex-display > .katex > .katex-html,
+[data-center-math="true"] .katex-display,
+[data-center-math="true"] .katex-display > .katex,
+[data-center-math="true"] .katex-display > .katex > .katex-html,
+.flashcard-content .katex-display,
+.flashcard-content .katex-display > .katex,
+.flashcard-content .katex-display > .katex > .katex-html {
+  text-align: center !important;
+  text-align: -webkit-center !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+}
+
+.text-center .katex-display.fleqn,
+[data-center-math="true"] .katex-display.fleqn,
+.flashcard-content .katex-display.fleqn {
+  padding-left: 0 !important;
+  text-align: center !important;
+  text-align: -webkit-center !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+}
+
+.text-left .katex-display,
+.text-left .katex-display > .katex,
+.text-left .katex-display > .katex > .katex-html {
+  text-align: left !important;
+  text-align: -webkit-left !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+}
+
+.mcq-choice-text .katex-display,
+.mcq-choice-text .katex-display > .katex {
+  margin: 0 !important;
+}
+
+.mcq-question-text .katex-display,
+.mcq-question-text .katex-display > .katex {
+  margin: 0 !important;
+}
+
+/* Ensure KaTeX root elements don't collapse in flex containers (fixes \sqrt clipping) */
+.katex .katex-html {
+  display: inline-block;
+}
+
 

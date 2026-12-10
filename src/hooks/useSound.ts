@@ -1,4 +1,4 @@
-import { useRef, useCallback, useEffect } from 'react'
+import { useCallback, useEffect } from 'react'
 import wrongSfx from '../assets/sounds/wrong.wav'
 import gameOverSfx from '../assets/sounds/gameover.mp3'
 import plusOneSfx from '../assets/sounds/plusone.mp3'
@@ -79,12 +79,24 @@ function createAudioContext(): AudioContext | null {
   }
 }
 
+let sharedAudioCtx: AudioContext | null = null
+
+function getSharedAudioContext(): AudioContext | null {
+  if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+    sharedAudioCtx = createAudioContext()
+  }
+  if (sharedAudioCtx?.state === 'suspended') {
+    sharedAudioCtx.resume().catch(() => {})
+  }
+  return sharedAudioCtx
+}
+
 let cachedWrongBuffer: AudioBuffer | null = null
 let cachedGameOverBuffer: AudioBuffer | null = null
 let cachedPlusOneBuffer: AudioBuffer | null = null
 
 export function prewarmSounds(providedCtx?: AudioContext | null) {
-  const ctx = providedCtx || createAudioContext()
+  const ctx = providedCtx || getSharedAudioContext()
   if (!ctx) return
   if (!cachedWrongBuffer) {
     fetch(wrongSfx)
@@ -280,20 +292,12 @@ function playGoSound(ctx: AudioContext) {
 }
 
 export function useSound() {
-  const ctxRef = useRef<AudioContext | null>(null)
-
   useEffect(() => {
-    prewarmSounds(ctxRef.current)
+    prewarmSounds()
   }, [])
 
   const getCtx = useCallback(() => {
-    if (!ctxRef.current) {
-      ctxRef.current = createAudioContext()
-    }
-    if (ctxRef.current?.state === 'suspended') {
-      ctxRef.current.resume().catch(() => {})
-    }
-    return ctxRef.current
+    return getSharedAudioContext()
   }, [])
 
   const play = useCallback(

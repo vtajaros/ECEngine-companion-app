@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { X } from 'lucide-react'
-import { App as CapacitorApp } from '@capacitor/app'
+import { useBackButton } from '../hooks/useBackButton'
 
 export interface ImageLightboxProps {
   src: string | null
@@ -43,24 +43,20 @@ export function ImageLightbox({ src, alt = 'Diagram', onClose }: ImageLightboxPr
     }
   }, [src])
 
-  // Intercept Android hardware/gesture back button & keyboard Escape key
+  // Intercept Android hardware/gesture back button (highest modal priority = 30)
+  useBackButton(handleClose, Boolean(src), 30)
+
+  // Intercept keyboard Escape key
   useEffect(() => {
     if (!src) return
-
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         handleClose()
       }
     }
     window.addEventListener('keydown', handleKeyDown)
-
-    const listenerPromise = CapacitorApp.addListener('backButton', () => {
-      handleClose()
-    })
-
     return () => {
       window.removeEventListener('keydown', handleKeyDown)
-      listenerPromise.then((handle) => handle.remove()).catch(() => {})
     }
   }, [src, handleClose])
 

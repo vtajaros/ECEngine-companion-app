@@ -54,26 +54,26 @@ export const DEFAULT_GAUNTLET_CONFIG: GauntletArcadeConfig = {
 }
 
 export const TUNING = {
-  // par estimation
-  parBaseSec: 4.0,
+  // par estimation (aligned with desktop ecengine/src/lib/gauntlet.ts)
+  parBaseSec: 3,
   parPerStemChar: 0.025,
-  parPerChoiceChar: 0.015,
-  parNumericBonusSec: 3.5,
-  parImageBonusSec: 4.0,
+  parPerChoiceChar: 0.012,
+  parNumericBonusSec: 8,
+  parImageBonusSec: 3,
   parMinMs: 4000,
-  parMaxMs: 60000,
-  parRefMs: 12000,
+  parMaxMs: 45000,
+  parRefMs: 6000,
   // weights
-  weightMin: 0.6,
-  weightMax: 2.0,
+  weightMin: 0.8,
+  weightMax: 1.3,
   // speed
   speedMin: 0.5,
   speedMax: 1.5,
   // scoring
   basePoints: 100,
   streakStep: 0.1,
-  streakCap: 2.0,
-  streakBonusInterval: 10,
+  streakCap: 1.5,
+  streakBonusInterval: 5,
   streakBonusPoints: 50,
   wrongBase: 50,
   fastWrongRatio: 0.25,
@@ -120,6 +120,38 @@ export function updateSkipState(
 }
 
 export const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n))
+
+/** Multiplier for Survival mode based on per-question time limit (desktop parity). */
+export function getTimeMultiplier(perQuestionSec: number): number {
+  if (perQuestionSec <= 0) return 0.08
+  if (perQuestionSec <= 20) return 1.25
+  if (perQuestionSec <= 30) return 1.0
+  if (perQuestionSec <= 45) return 0.85
+  if (perQuestionSec <= 60) return 0.7
+  if (perQuestionSec <= 120) return 0.5
+  return 0.4
+}
+
+/** Multiplier for Survival mode based on starting lives (desktop parity). */
+export function getLivesMultiplier(lives: number): number {
+  if (lives === 0) return 0.5
+  if (lives <= 3) return 1.1
+  if (lives <= 5) return 1.0
+  return 0.75
+}
+
+/** Combined Survival difficulty multiplier (0.08x if either timer or lives is unlimited). */
+export function getSurvivalDifficultyMultiplier(perQuestionSec: number, lives: number): {
+  scoreMult: number
+  isUnlimited: boolean
+} {
+  const isUnlimited = perQuestionSec === 0 || lives === 0
+  const combined = Math.round(getTimeMultiplier(perQuestionSec) * getLivesMultiplier(lives) * 100) / 100
+  return {
+    scoreMult: isUnlimited ? 0.08 : combined,
+    isUnlimited,
+  }
+}
 
 export interface CardFeatures {
   stemLen: number

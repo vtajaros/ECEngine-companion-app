@@ -1,4 +1,1 @@
-export const PREDEFINED_TAGS = [
-  'Excel', 'Edge', 'TOP', 'Pinoybix', 'Indiabix',
-  'EST Superbook', 'Cuervo'
-]
+export const PREDEFINED_TAGS: string[] = []

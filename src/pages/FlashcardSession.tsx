@@ -20,7 +20,7 @@ import { FlashcardSettingsModal, FlashcardSettings, DEFAULT_FLASHCARD_SETTINGS }
 import { ImageLightbox } from '../components/ImageLightbox'
 import { LeaveConfirmModal } from '../components/LeaveConfirmModal'
 import { useTTS } from '../hooks/useTTS'
-import { App as CapacitorApp } from '@capacitor/app'
+import { useBackButton } from '../hooks/useBackButton'
 import { copyToClipboard } from '../services/clipboard.service'
 
 interface FlashcardSessionProps {
@@ -93,35 +93,26 @@ export function FlashcardSession({
     isActiveStudyStateRef.current = isActiveStudyState
   }, [isActiveStudyState])
 
-  // Android hardware back button handler
-  useEffect(() => {
-    const listenerPromise = CapacitorApp.addListener('backButton', () => {
-      // 1. If image lightbox is open, close image preview only
-      if (lightboxSrcRef.current) {
-        setLightboxSrc(null)
-        return
-      }
-      // 2. If settings modal is open, dismiss the modal
-      if (showSettingsModalRef.current) {
-        setShowSettingsModal(false)
-        return
-      }
-      // 3. If exit confirm modal is open, dismiss the modal
-      if (showExitConfirmRef.current) {
-        setShowExitConfirm(false)
-        return
-      }
-      // 4. Otherwise, if actively studying, confirm before leaving
-      if (isActiveStudyStateRef.current) {
-        setShowExitConfirm(true)
-      } else {
-        onExit()
-      }
-    })
-    return () => {
-      listenerPromise.then((handle) => handle.remove()).catch(() => {})
+  // Android hardware back button handler (session priority = 10)
+  useBackButton(() => {
+    if (lightboxSrcRef.current) {
+      setLightboxSrc(null)
+      return
     }
-  }, [onExit])
+    if (showSettingsModalRef.current) {
+      setShowSettingsModal(false)
+      return
+    }
+    if (showExitConfirmRef.current) {
+      setShowExitConfirm(false)
+      return
+    }
+    if (isActiveStudyStateRef.current) {
+      setShowExitConfirm(true)
+    } else {
+      onExit()
+    }
+  }, true, 10)
 
   // Fetch cards and bookmarks concurrently on mount
   useEffect(() => {

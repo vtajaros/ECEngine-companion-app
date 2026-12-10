@@ -21,9 +21,11 @@ import { LeaveConfirmModal } from '../components/LeaveConfirmModal'
 import { bookmarkService } from '../services/bookmark.service'
 import { resolveImageSrc } from '../services/image.service'
 import { weightedSample, plainSample } from '../lib/sampling'
-import { App as CapacitorApp } from '@capacitor/app'
+import { useBackButton } from '../hooks/useBackButton'
 import { TestNavRail } from '../components/TestNavRail'
 import { copyToClipboard } from '../services/clipboard.service'
+import { progressService } from '../services/progress.service'
+import { resolveCorrectChoiceIndex, shouldStackChoices } from '../lib/utils'
 import { useSound } from '../hooks/useSound'
 
 export interface TestSettings {
@@ -80,7 +82,7 @@ const TestQuestionCard = memo(function TestQuestionCard({
   onOpenLightbox,
 }: TestQuestionCardProps) {
   const mcq = (card.data as MCQData) || null
-  const isValidMcq = mcq && typeof mcq !== 'string' && Array.isArray(mcq.choices) && mcq.choices.length === 4
+  const isValidMcq = mcq && typeof mcq !== 'string' && Array.isArray(mcq.choices) && mcq.choices.length >= 2
 
   const questionHtml = useMemo(
     () => (isValidMcq ? renderMath(mcq.question) : ''),
@@ -110,8 +112,10 @@ const TestQuestionCard = memo(function TestQuestionCard({
 
   const userAnswer = answers[card.id]
   const isAnswered = userAnswer !== undefined
-  const isCorrect = isAnswered && userAnswer === mcq.answer
+  const correctIdx = resolveCorrectChoiceIndex(mcq.answer, mcq.choices)
+  const isCorrect = isAnswered && userAnswer === correctIdx
   const isBookmarked = bookmarkedIds.has(card.id)
+  const stacked = shouldStackChoices(mcq.choices)
 
   const showFeedback = viewState === 'review' || (settings.instantChecking && isAnswered)
 
@@ -153,7 +157,7 @@ const TestQuestionCard = memo(function TestQuestionCard({
           </div>
 
           <h3
-            className="text-base sm:text-lg font-medium text-neutral-100 leading-relaxed break-words"
+            className="mcq-question-text text-base sm:text-lg font-medium text-neutral-100 leading-relaxed break-words"
             dangerouslySetInnerHTML={{ __html: questionHtml }}
           />
 
@@ -186,9 +190,8 @@ const TestQuestionCard = memo(function TestQuestionCard({
       </div>
 
       {/* Choices Grid */}
-      <div className="p-5 sm:p-6 grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {[0, 1, 2, 3].map((cIdx) => {
-          const choice = mcq.choices[cIdx]
+      <div className={`p-5 sm:p-6 grid gap-3 ${stacked ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'}`}>
+        {mcq.choices.map((choice, cIdx) => {
           if (choice === undefined) return null
 
           const isSelected = userAnswer === cIdx
@@ -199,7 +202,7 @@ const TestQuestionCard = memo(function TestQuestionCard({
           let iconElement: React.ReactNode = null
 
           if (showFeedback) {
-            const isChoiceCorrect = cIdx === mcq.answer
+            const isChoiceCorrect = cIdx === correctIdx
             if (isChoiceCorrect) {
               stateStyles = 'border-[#00ff41] bg-[#00ff41]/10 text-[#00ff41] shadow-[0_0_12px_rgba(0,255,65,0.15)]'
               prefixStyles = 'text-[#00ff41] font-bold'
@@ -233,7 +236,7 @@ const TestQuestionCard = memo(function TestQuestionCard({
                 {choiceLabel}.
               </div>
               <span
-                className="flex-1 text-sm leading-normal break-words"
+                className="mcq-choice-text flex-1 text-sm leading-normal break-words"
                 dangerouslySetInnerHTML={{
                   __html: choicesHtml[cIdx],
                 }}
@@ -370,34 +373,25 @@ export function TestMode({ cards, title, settings, onComplete, onExit }: TestMod
     isActiveRef.current = viewState === 'test'
   }, [viewState])
 
-  useEffect(() => {
-    const listenerPromise = CapacitorApp.addListener('backButton', () => {
-      // 1. If image lightbox is open, close image preview only
-      if (lightboxSrcRef.current) {
-        setLightboxSrc(null)
-        return
-      }
-      // 2. If submit confirm modal is open, dismiss the modal
-      if (showSubmitConfirmRef.current) {
-        setShowSubmitConfirm(false)
-        return
-      }
-      // 3. If exit confirm modal is open, dismiss the modal
-      if (showExitConfirmRef.current) {
-        setShowExitConfirm(false)
-        return
-      }
-      // 4. Otherwise, if in active test, confirm before leaving
-      if (isActiveRef.current) {
-        setShowExitConfirm(true)
-      } else {
-        onExit()
-      }
-    })
-    return () => {
-      listenerPromise.then((handle) => handle.remove()).catch(() => {})
+  useBackButton(() => {
+    if (lightboxSrcRef.current) {
+      setLightboxSrc(null)
+      return
     }
-  }, [onExit])
+    if (showSubmitConfirmRef.current) {
+      setShowSubmitConfirm(false)
+      return
+    }
+    if (showExitConfirmRef.current) {
+      setShowExitConfirm(false)
+      return
+    }
+    if (isActiveRef.current) {
+      setShowExitConfirm(true)
+    } else {
+      onExit()
+    }
+  }, true, 10)
 
   const isDeckInitializedRef = useRef(false)
 
@@ -507,7 +501,8 @@ export function TestMode({ cards, title, settings, onComplete, onExit }: TestMod
         const card = testCards.find((c) => c.id === cardId)
         if (card) {
           const mcq = card.data as MCQData
-          play(choiceIndex === mcq.answer ? 'correct' : 'wrong')
+          const correctIdx = resolveCorrectChoiceIndex(mcq.answer, mcq.choices)
+          play(choiceIndex === correctIdx ? 'correct' : 'wrong')
         }
       }
     },
@@ -547,23 +542,30 @@ export function TestMode({ cards, title, settings, onComplete, onExit }: TestMod
     }
   }, [testCards.length])
 
-  // Submit test: in-memory scoring, no DB writes
+  // Submit test: in-memory scoring + local progress overlay recording
   const handleSubmit = useCallback(() => {
     setShowSubmitConfirm(false)
     let correct = 0
+    const resultsToRecord: Array<{ cardId: string; correct: boolean; isGenerated?: boolean }> = []
+    const correctIds: string[] = []
+
     testCards.forEach((card) => {
       const mcq = card.data as MCQData
-      if (answers[card.id] === mcq.answer) {
+      const correctIdx = resolveCorrectChoiceIndex(mcq.answer, mcq.choices)
+      const userAns = answers[card.id]
+      const isRight = userAns !== undefined && userAns === correctIdx
+      if (isRight) {
         correct++
+        correctIds.push(card.id)
+      }
+      if (userAns !== undefined) {
+        resultsToRecord.push({ cardId: card.id, correct: isRight, isGenerated: card.isGenerated })
       }
     })
 
-    const correctIds = testCards
-      .filter((card) => {
-        const mcq = card.data as MCQData
-        return answers[card.id] === mcq.answer
-      })
-      .map((card) => card.id)
+    if (resultsToRecord.length > 0) {
+      void progressService.recordCardResultsBatch(resultsToRecord)
+    }
 
     setScore({ correct, total: testCards.length })
     setViewState('summary')
@@ -576,6 +578,17 @@ export function TestMode({ cards, title, settings, onComplete, onExit }: TestMod
       correctIds,
     })
   }, [testCards, answers, bookmarkedIds, onComplete, play])
+
+  // Auto-submit when all questions are answered in instant-checking mode (desktop parity)
+  useEffect(() => {
+    if (viewState !== 'test' || !settings.instantChecking || testCards.length === 0) return
+    const allAnswered = testCards.every((c) => answers[c.id] !== undefined)
+    if (!allAnswered) return
+    const timer = setTimeout(() => {
+      handleSubmit()
+    }, 800)
+    return () => clearTimeout(timer)
+  }, [viewState, settings.instantChecking, testCards, answers, handleSubmit])
 
   // Get context for LLM
   const handleGetContext = useCallback(async (mcq: MCQData) => {
@@ -767,7 +780,7 @@ Please explain:
                     onClick={() => {
                       const wrongCards = testCards.filter((c) => {
                         const mcq = c.data as MCQData
-                        return answers[c.id] !== mcq.answer
+                        return answers[c.id] !== resolveCorrectChoiceIndex(mcq.answer, mcq.choices)
                       })
                       setTestCards(wrongCards)
                       setAnswers({})

@@ -8,7 +8,6 @@ import type { LearnPipelineSettings } from './lib/learnPipeline'
 import { dbService, Folder, openDatabase, getPreviouslyImportedDbPath } from './services/db.service'
 import { ttsService } from './services/tts.service'
 import { Card } from './types'
-import { App as CapacitorApp } from '@capacitor/app'
 
 const LearnSession = lazy(() =>
   import('./pages/LearnSession').then((m) => ({ default: m.LearnSession }))
@@ -78,36 +77,9 @@ function App() {
   const [formulaFolders, setFormulaFolders] = useState<Folder[]>([])
 
   // Pre-warm the native TTS service early on app boot to avoid cold-start penalties
+  // (TTSService itself manages appStateChange / visibilitychange stop listeners.)
   useEffect(() => {
     ttsService.prewarm()
-  }, [])
-
-  // Stop TTS immediately on screen lock, minimize, or backgrounding
-  useEffect(() => {
-    let appListenerHandle: { remove: () => Promise<void> } | null = null
-
-    CapacitorApp.addListener('appStateChange', ({ isActive }) => {
-      if (!isActive) {
-        ttsService.stop()
-      }
-    }).then((handle) => {
-      appListenerHandle = handle
-    })
-
-    const handleVisibilityChange = () => {
-      if (document.hidden) {
-        ttsService.stop()
-      }
-    }
-
-    document.addEventListener('visibilitychange', handleVisibilityChange)
-
-    return () => {
-      if (appListenerHandle) {
-        appListenerHandle.remove()
-      }
-      document.removeEventListener('visibilitychange', handleVisibilityChange)
-    }
   }, [])
 
   // Fetch folders on mount / dbVersion change
@@ -221,6 +193,7 @@ function App() {
           scrollPosition={scrollPosition}
           onScrollPositionChange={setScrollPosition}
           onOpenSettings={() => setShowSettings(true)}
+          onDatabaseImported={() => setDbVersion((v) => v + 1)}
           onStartGauntlet={async (config) => {
             initGauntletAudio()
             try {
@@ -280,7 +253,6 @@ function App() {
             onClose={() => setShowSettings(false)}
             onDatabaseImported={() => {
               setDbVersion((v) => v + 1)
-              setShowSettings(false)
             }}
           />
         </Suspense>
