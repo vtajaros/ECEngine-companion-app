@@ -15,9 +15,9 @@
   <p>
     <a href="#features">Features</a> •
     <a href="#design-philosophy">Design Philosophy</a> •
-    <a href="#getting-started">Getting Started</a> •
-    <a href="#architecture">Architecture</a> •
-    <a href="#releases--packaging">Releases</a>
+    <a href="#first-launch-setup">Setup</a> •
+    <a href="#getting-started">Development</a> •
+    <a href="#architecture">Architecture</a>
   </p>
 </div>
 
@@ -228,11 +228,11 @@ All study data—the imported SQLite snapshot, unpacked diagrams, local attempt 
 
 ---
 
-## Releases & Packaging
+## First Launch Setup
 
-- **Automated APK Builds**: Pushing a version tag (e.g. `git tag v0.1.0 && git push origin v0.1.0`) or manually triggering `.github/workflows/release.yml` runs lint/build/Capacitor sync, compiles the release APK on `ubuntu-latest`, generates `SHA256SUMS.txt`, and publishes it to GitHub Releases.
-- **Signing**: If `ANDROID_KEYSTORE_BASE64` (plus keystore alias/passwords) secrets are configured, the workflow outputs a signed `ECEngine-Companion-v<version>.apk`; otherwise it produces an unsigned release APK.
-- **First Launch Setup**: In desktop **ECEngine → Settings**, export your `ecengine.sqlite` database and `ece-images.zip` diagram bundle, transfer them to your phone, and import them in **Companion → Settings**.
+1. **Install the App**: Download the latest APK from [GitHub Releases](https://github.com/vtajaros/ECEngine-companion-app/releases) on your Android device (allow *"Install unknown apps"* if prompted).
+2. **Export from Desktop**: Open desktop **ECEngine → Settings** and export your `ecengine.sqlite` database and `ece-images.zip` diagram bundle.
+3. **Import on Phone**: Transfer both files to your phone, then open **Companion → Settings** to import them.
 
 ---
 
